@@ -1,25 +1,30 @@
 graph TB
-    subgraph "Вузол камери"
-        cam_hw["CMOS Сенсор"]
-        analytics["Модуль детекції"]
-        edge_enc["Апаратний кодувальник H.265"]
-        cam_hw --> analytics
-        analytics --> edge_enc
+    subgraph "Периферійний вузол (камера та контролер perim1)"
+        pipeline["Конвеєр OpenCV / FFmpeg (pipeline.py)"]
+        onnx_rt["ONNX Runtime: SSD-MobileNet v1 (float32, 1 потік)"]
+        sens_c["Контейнер sensors (Python)"]
+        ebroker_c["Контейнер edge-broker (Mosquitto)"]
+        gw_c["Контейнер gateway + SQLite outbox"]
+
+        pipeline <-->|"кадри / рамки детекції"| onnx_rt
+        sens_c --> ebroker_c
+        ebroker_c --> gw_c
     end
 
-    subgraph "Сервер оброблення"
-        rtsp_srv["Служба приймання потоку"]
-        ring_buf["Кільцевий буфер (ОЗП)"]
-        webrtc_gw["Шлюз трансляції"]
-        rtsp_srv --> ring_buf
-        ring_buf --> webrtc_gw
+    subgraph "Центральний сервер"
+        hls_srv["Сегментатор і HTTP-сервер (stream/)"]
+        cbroker_c["Контейнер cloud-broker (Mosquitto)"]
+        coll_c["Контейнер collector + БД SQLite"]
+
+        cbroker_c --> coll_c
     end
 
     subgraph "Робоча станція оператора"
-        browser["Вебклієнт / Декодер"]
+        browser["Веббраузер (stream/player.html, hls.js)"]
         display["Монітор оператора"]
         browser --> display
     end
 
-    edge_enc -->|"локальна мережа (SRTP)"| rtsp_srv
-    webrtc_gw -->|"захищений канал (WebRTC/SRTP)"| browser
+    gw_c -->|"канал 1000 кбіт/с, RTT 20 мс (MQTT QoS 1)"| cbroker_c
+    pipeline -->|"відеопотік H.264"| hls_srv
+    hls_srv -->|"HTTP / HLS"| browser

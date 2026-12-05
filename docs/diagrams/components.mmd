@@ -1,22 +1,30 @@
 graph TB
-    subgraph "Вузол камери"
-        camera["Модуль камери"]
-        detector["Модуль аналітики й детекції"]
+    subgraph "Вузол камери та периметра"
+        source["Відеопотік камери (1280x720, 15 кадр/с)"]
+        detector["Модуль виявлення людей (SSD-MobileNet v1)"]
+        blur["Маскування приватних зон і накладання рамок"]
+        encoder["Кодувальник відео (H.264 / AV1)"]
+        sensors["Сенсори периметра (рух, освітленість, ворота)"]
+        edge_broker["Брокер периферії (Mosquitto)"]
+        gateway["Периферійний шлюз із буфером SQLite"]
     end
 
-    subgraph "Система відеоспостереження"
-        ingest["Компонент захоплення"]
-        streamer["Складник доставляння"]
-        buffer["Кільцевий буфер кадрів"]
-        recorder["Сервіс запису та архівації"]
+    subgraph "Центральний сервер"
+        packager["Сегментатор адаптивного потоку (HLS / DASH)"]
+        cloud_broker["Серверний брокер (Mosquitto)"]
+        collector["Підписник телеметрії та БД SQLite"]
     end
 
-    client["Клієнт оператора"]
+    client["Вебплеєр оператора (hls.js / dash.js)"]
 
-    camera -->|"H.265 / SRTP"| ingest
-    camera -->|"сирі кадри"| detector
-    ingest -->|"медіапотік"| buffer
-    buffer --> streamer
-    buffer --> recorder
-    detector -->|"події детекції"| streamer
-    streamer -->|"WebRTC / SRTP"| client
+    source -->|"кожен 3-й кадр (5 кадр/с)"| detector
+    detector -->|"координати рамок і кількість людей"| blur
+    source -->|"потік кадрів"| blur
+    blur -->|"оброблене відео"| encoder
+    encoder -->|"відеофайли H.264"| packager
+    packager -->|"сегменти по 2 с"| client
+
+    sensors -->|"MQTT QoS 0 / retain"| edge_broker
+    edge_broker -->|"підписка k1/+/+/tele"| gateway
+    gateway -->|"MQTT QoS 1 (канал 1000 кбіт/с)"| cloud_broker
+    cloud_broker -->|"телеметрія та статуси"| collector
